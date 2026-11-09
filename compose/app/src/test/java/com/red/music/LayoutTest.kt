@@ -228,6 +228,12 @@ class LayoutTest {
         compose.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
         compose.mainClock.advanceTimeBy(500)
         compose.onAllNodesWithText("发现", useUnmergedTree = true).assertCountEquals(2)
+        if (fontScale == 1f) {
+            compose.onNodeWithText("排行榜").performClick()
+            compose.onNodeWithText("漫步晴空").assertExists()
+            compose.onNodeWithContentDescription("返回").performClick()
+            compose.onNodeWithText("漫步晴空").assertExists()
+        }
         service.destroy()
         store.scope.cancel()
         controller.pause().stop().destroy()

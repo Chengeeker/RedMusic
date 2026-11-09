@@ -33,7 +33,9 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -53,7 +55,15 @@ import kotlinx.coroutines.flow.collect
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class Route(val type: String, val title: String = "", val id: Long = 0, val raw: String = "")
+data class Route(
+    val type: String,
+    val title: String = "",
+    val id: Long = 0,
+    val raw: String = "",
+    val loadBatch: (suspend () -> List<Song>)? = null,
+)
+
+internal data class MiniAnchor(val layer: GraphicsLayer, val top: Float)
 
 val LocalMusic = staticCompositionLocalOf<MusicStore> { error("MusicStore not provided") }
 val LocalNavigate = staticCompositionLocalOf<(Route) -> Unit> { error("Navigation not provided") }
@@ -122,6 +132,9 @@ fun RedMusic(store: MusicStore) {
     var playerOpen by rememberSaveable { mutableStateOf(false) }
     var miniBounds by remember { mutableStateOf(Rect.Zero) }
     var moving by remember { mutableStateOf(false) }
+    var returning by remember { mutableStateOf(false) }
+    val miniAnchors = remember { mutableStateMapOf<Int, MiniAnchor>() }
+    var routeOrigin by remember { mutableFloatStateOf(0f) }
     val progress = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
     var motionJob by remember { mutableStateOf<Job?>(null) }
@@ -129,6 +142,7 @@ fun RedMusic(store: MusicStore) {
     val navigate: (Route) -> Unit = { route ->
         playerOpen = false
         motionJob?.cancel()
+        returning = false
         moving = true
         stack.add(route)
         motionJob =
@@ -147,6 +161,7 @@ fun RedMusic(store: MusicStore) {
     val back: () -> Unit = {
         if (stack.isNotEmpty()) {
             motionJob?.cancel()
+            returning = true
             moving = true
             val route = stack.last()
             if (route.type in listOf("login", "webLogin")) store.cancelLogin(store.authEpoch)
@@ -177,6 +192,7 @@ fun RedMusic(store: MusicStore) {
     }
     PredictiveBackHandler(stack.isNotEmpty() && !playerOpen) { events ->
         motionJob?.cancel()
+        returning = true
         moving = true
         try {
             events.collect { progress.snapTo(1f - it.progress) }
@@ -203,12 +219,33 @@ fun RedMusic(store: MusicStore) {
                     LocalPlayerOpen provides playerOpen,
                     LocalTextStyle provides typography.bodyMedium,
                 ) {
-                    Box(Modifier.fillMaxSize().background(colors.background)) {
+                    val upperMini =
+                        if (motion && moving && !playerOpen && stack.isNotEmpty())
+                            miniAnchors[stack.lastIndex]
+                        else null
+                    val lowerMini =
+                        if (upperMini != null) miniAnchors[stack.lastIndex - 1] else null
+                    val miniInFlight = lowerMini != null
+                    Box(
+                        Modifier.fillMaxSize().background(colors.background).onGloballyPositioned {
+                            routeOrigin = it.positionInRoot().y
+                        }
+                    ) {
                         PlacedPage(
                             stack.isEmpty() || moving && stack.size == 1,
                             stack.isEmpty() && !playerOpen,
                         ) {
-                            MusicPage(null, tab, { tab = it }, { playerOpen = true }) {
+                            MusicPage(
+                                null,
+                                tab,
+                                { tab = it },
+                                { playerOpen = true },
+                                hideMini = miniInFlight && stack.size == 1,
+                                reportMini = { anchor ->
+                                    if (anchor == null) miniAnchors.remove(-1)
+                                    else miniAnchors[-1] = anchor
+                                },
+                            ) {
                                 HomePages(tab)
                             }
                         }
@@ -225,7 +262,17 @@ fun RedMusic(store: MusicStore) {
                                         current || moving && index == stack.lastIndex - 1,
                                         current && !playerOpen,
                                     ) {
-                                        MusicPage(route, tab, { tab = it }, { playerOpen = true }) {
+                                        MusicPage(
+                                            route,
+                                            tab,
+                                            { tab = it },
+                                            { playerOpen = true },
+                                            hideMini = miniInFlight && index >= stack.lastIndex - 1,
+                                            reportMini = { anchor ->
+                                                if (anchor == null) miniAnchors.remove(index)
+                                                else miniAnchors[index] = anchor
+                                            },
+                                        ) {
                                             when (route.type) {
                                                 "playlist",
                                                 "album",
@@ -252,12 +299,29 @@ fun RedMusic(store: MusicStore) {
                                                 "cacheSettings",
                                                 "refreshSettings" -> SettingsScreen(route.type)
                                                 "downloads" -> DownloadsScreen()
+                                                "batchDownload" ->
+                                                    route.loadBatch?.let {
+                                                        BatchDownload(route.title, it)
+                                                    }
                                                 "webdav" -> WebDavScreen()
                                                 "comments" -> CommentsScreen(route.id)
                                                 "licenses" -> LicenseScreen()
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                        if (upperMini != null && lowerMini != null) {
+                            Canvas(Modifier.matchParentSize()) {
+                                val source = if (returning) upperMini else lowerMini
+                                val top =
+                                    lowerMini.top + (upperMini.top - lowerMini.top) * progress.value
+                                translate(
+                                    left = (size.width - source.layer.size.width) / 2f,
+                                    top = top - routeOrigin,
+                                ) {
+                                    drawLayer(source.layer)
                                 }
                             }
                         }
@@ -349,6 +413,8 @@ internal fun MusicPage(
     tab: Int,
     onTab: (Int) -> Unit,
     onPlayer: () -> Unit,
+    hideMini: Boolean = false,
+    reportMini: ((MiniAnchor?) -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val store = LocalMusic.current
@@ -359,6 +425,36 @@ internal fun MusicPage(
     var title by remember { mutableStateOf<String?>(null) }
     val backdropLayer = rememberGraphicsLayer()
     val backdrop = remember { GlassBackdrop(backdropLayer) }
+    val mini =
+        store.player?.takeIf {
+            it.current != null &&
+                (route == null ||
+                    route.type in
+                        listOf(
+                            "playlist",
+                            "album",
+                            "artist",
+                            "artistAlbums",
+                            "liked",
+                            "likedAlbums",
+                            "history",
+                            "daily",
+                            "fm",
+                            "charts",
+                            "recommended",
+                            "downloads",
+                            "comments",
+                            "owned",
+                            "saved",
+                            "batchDownload",
+                        ))
+        }
+    val miniLayer = rememberGraphicsLayer()
+    val report by rememberUpdatedState(reportMini)
+    DisposableEffect(mini) {
+        if (mini == null) report?.invoke(null)
+        onDispose { report?.invoke(null) }
+    }
     CompositionLocalProvider(
         LocalTopAction provides { topAction = it },
         LocalTopTitle provides { title = it },
@@ -393,33 +489,32 @@ internal fun MusicPage(
             },
             bottomBar = {
                 Column(if (route != null) Modifier.navigationBarsPadding() else Modifier) {
-                    if (
-                        route == null ||
-                            route.type in
-                                listOf(
-                                    "playlist",
-                                    "album",
-                                    "artist",
-                                    "artistAlbums",
-                                    "liked",
-                                    "likedAlbums",
-                                    "history",
-                                    "daily",
-                                    "fm",
-                                    "charts",
-                                    "recommended",
-                                    "downloads",
-                                    "comments",
-                                )
-                    )
-                        store.player
-                            ?.takeIf { it.current != null }
-                            ?.let { MiniPlayer(it, onPlayer) }
-                    if (route == null) AppNavigation(tab, onTab)
+                    if (mini != null) {
+                        Box(
+                            Modifier.fillMaxWidth()
+                                .onGloballyPositioned {
+                                    report?.invoke(MiniAnchor(miniLayer, it.positionInRoot().y))
+                                }
+                                .drawWithContent {
+                                    miniLayer.record { this@drawWithContent.drawContent() }
+                                    if (!hideMini) drawLayer(miniLayer)
+                                }
+                                .then(if (hideMini) Modifier.clearAndSetSemantics {} else Modifier)
+                        ) {
+                            MiniPlayer(mini, onPlayer)
+                        }
+                    }
+                    if (route == null)
+                        Box(
+                            Modifier.graphicsLayer { alpha = if (hideMini) 0f else 1f }
+                                .then(if (hideMini) Modifier.clearAndSetSemantics {} else Modifier)
+                        ) {
+                            AppNavigation(tab, onTab)
+                        }
                 }
             },
         ) { padding ->
-            val floating = route == null && store.bool("floatingNav", true)
+            val floating = if (route == null) store.bool("floatingNav", true) else mini != null
             CompositionLocalProvider(
                 LocalTopSpace provides padding.calculateTopPadding(),
                 LocalBottomSpace provides
@@ -661,6 +756,8 @@ fun AppNavigation(selected: Int, onSelect: (Int) -> Unit) {
             Modifier.height(
                 height + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             ),
+        windowInsets = WindowInsets.navigationBars,
+        tonalElevation = 0.dp,
         containerColor =
             if (dark) {
                 if (colors.background == Color.Black) Color.Black else Color(0xFF16171B)
@@ -893,7 +990,6 @@ fun Collection(route: Route) {
     var nameDialog by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
-    var batch by remember(store.authEpoch) { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var title by remember { mutableStateOf(route.title) }
     val original =
@@ -947,27 +1043,6 @@ fun Collection(route: Route) {
     PageActions(title) {
         if (route.type == "album" || route.type == "playlist" && (editable || !owned))
             ActionIcon("歌单操作", Icons.Rounded.MoreHoriz, !busy) { menu = true }
-    }
-    if (batch) {
-        BatchDownload({ batch = false }) {
-            val epoch = store.authEpoch
-            if (route.type == "playlist") return@BatchDownload store.api.allPlaylistSongs(route.id)
-            if (route.type == "liked") return@BatchDownload store.api.details(store.api.likedIds())
-            val all = songs.associateByTo(linkedMapOf(), Song::id)
-            var next = nextOffset
-            var pending = more
-            while (pending) {
-                val page = loadCollection(store, route, next)
-                if (epoch != store.authEpoch) throw CancellationException()
-                if (page.next <= next) throw MusicError("服务端分页未前进，无法完整读取歌曲")
-                val previousSize = all.size
-                page.entries.map(::Song).filter(Song::valid).forEach { all.putIfAbsent(it.id, it) }
-                if (page.more && all.size == previousSize) throw MusicError("服务端分页重复，无法完整读取歌曲")
-                next = page.next
-                pending = page.more
-            }
-            all.values.toList()
-        }
     }
     val active = LocalPageActive.current
     val state = rememberLazyListState()
@@ -1037,28 +1112,85 @@ fun Collection(route: Route) {
                                     )
                                 }
                             Spacer(Modifier.height(20.dp))
-                            FeedbackButton(
-                                contentPadding =
-                                    PaddingValues(
-                                        start = 16.dp,
-                                        top = 8.dp,
-                                        end = 24.dp,
-                                        bottom = 8.dp,
-                                    ),
-                                enabled = songs.isNotEmpty(),
-                                onClick = { store.player?.play(songs) },
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("播放全部")
-                            }
-                            FeedbackOutlinedButton(
-                                onClick = { batch = true },
-                                enabled = songs.isNotEmpty() && !loading && error.isEmpty(),
-                            ) {
-                                Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("批量下载")
+                                FeedbackButton(
+                                    contentPadding =
+                                        PaddingValues(
+                                            start = 16.dp,
+                                            top = 8.dp,
+                                            end = 24.dp,
+                                            bottom = 8.dp,
+                                        ),
+                                    enabled = songs.isNotEmpty(),
+                                    onClick = { store.player?.play(songs) },
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("播放全部")
+                                }
+                                FeedbackOutlinedButton(
+                                    onClick = {
+                                        val sourceEpoch = store.authEpoch
+                                        navigate(
+                                            Route(
+                                                "batchDownload",
+                                                title,
+                                                loadBatch = batchLoad@{
+                                                        if (sourceEpoch != store.authEpoch)
+                                                            throw MusicError("账号已切换，请重新打开歌单")
+                                                        val epoch = store.authEpoch
+                                                        if (route.type == "playlist")
+                                                            return@batchLoad store.api
+                                                                .allPlaylistSongs(route.id)
+                                                        if (route.type == "liked")
+                                                            return@batchLoad store.api.details(
+                                                                store.api.likedIds()
+                                                            )
+                                                        val all =
+                                                            songs.associateByTo(
+                                                                linkedMapOf(),
+                                                                Song::id,
+                                                            )
+                                                        var next = nextOffset
+                                                        var pending = more
+                                                        while (pending) {
+                                                            val page =
+                                                                loadCollection(store, route, next)
+                                                            if (epoch != store.authEpoch)
+                                                                throw CancellationException()
+                                                            if (page.next <= next)
+                                                                throw MusicError(
+                                                                    "服务端分页未前进，无法完整读取歌曲"
+                                                                )
+                                                            val previousSize = all.size
+                                                            page.entries
+                                                                .map(::Song)
+                                                                .filter(Song::valid)
+                                                                .forEach {
+                                                                    all.putIfAbsent(it.id, it)
+                                                                }
+                                                            if (
+                                                                page.more &&
+                                                                    all.size == previousSize
+                                                            )
+                                                                throw MusicError("服务端分页重复，无法完整读取歌曲")
+                                                            next = page.next
+                                                            pending = page.more
+                                                        }
+                                                        all.values.toList()
+                                                    },
+                                            )
+                                        )
+                                    },
+                                    enabled = songs.isNotEmpty() && !loading && error.isEmpty(),
+                                ) {
+                                    Icon(Icons.Rounded.Download, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("批量下载")
+                                }
                             }
                             if (route.type == "artist") {
                                 Spacer(Modifier.height(12.dp))

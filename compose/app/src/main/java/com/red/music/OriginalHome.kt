@@ -28,12 +28,11 @@ import kotlinx.coroutines.*
 import org.json.JSONObject
 
 @Composable
-fun SectionCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color =
-            MaterialTheme.colorScheme.settingsCardColor(),
-    ) {
+fun SectionCard(
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(24.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Surface(shape = shape, color = MaterialTheme.colorScheme.settingsCardColor()) {
         Column(Modifier.fillMaxWidth(), content = content)
     }
 }

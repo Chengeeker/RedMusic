@@ -2,6 +2,8 @@ package com.red.music
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Folder
@@ -11,6 +13,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
@@ -101,11 +104,42 @@ fun WebDavScreen() {
         }
         Spacer(Modifier.height(16.dp))
         SectionCard {
-            ChoiceRow("全量安全备份", "云音乐登录凭据 和 WebDAV 密码不会上传。", !full) {
-                if (busy.isEmpty()) full = false
-            }
-            ChoiceRow("全量备份", "同时上传 云音乐登录凭据 和 WebDAV 密码。备份文件含明文凭据，请妥善保管云盘及历史备份。", full) {
-                if (busy.isEmpty()) full = true
+            Column(Modifier.selectableGroup()) {
+                listOf(false to "全量安全备份", true to "全量备份").forEach { (value, title) ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .selectable(
+                                selected = full == value,
+                                enabled = busy.isEmpty(),
+                                role = Role.RadioButton,
+                                onClick = musicClick { full = value },
+                            )
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(title, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (value) "含登录凭据及 WebDAV 密码" else "不含登录凭据及 WebDAV 密码",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                            )
+                            if (value)
+                                Text(
+                                    "含明文凭据，请妥善保管",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.onSurfaceVariant,
+                                )
+                        }
+                        RadioButton(
+                            full == value,
+                            null,
+                            Modifier.size(24.dp),
+                            enabled = busy.isEmpty(),
+                        )
+                    }
+                }
             }
         }
         Spacer(Modifier.height(16.dp))

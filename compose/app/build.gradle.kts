@@ -13,16 +13,15 @@ android {
         applicationId = "com.red.music"
         minSdk = 24
         targetSdk = 36
-        versionCode = 11
-        versionName = "2.1.3"
+        versionCode = 12
+        versionName = "2.1.4"
     }
     val signingDirectory = rootProject.file("../.local/signing")
-    val key =
-        Properties().apply {
-            signingDirectory.resolve("key.properties").inputStream().use { load(it) }
-        }
+    val key = signingDirectory.resolve("key.properties").takeIf { it.isFile }?.let { file ->
+        Properties().apply { file.inputStream().use { load(it) } }
+    }
     signingConfigs {
-        create("release") {
+        if (key != null) create("release") {
             storeFile = signingDirectory.resolve(key.getProperty("storeFile"))
             storePassword = key.getProperty("storePassword")
             storeType = key.getProperty("storeType", "PKCS12")
@@ -32,7 +31,7 @@ android {
     }
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
