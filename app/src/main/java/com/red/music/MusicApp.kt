@@ -259,11 +259,12 @@ class MusicStore(
         if (epoch == authEpoch) beginLogin()
     }
 
-    suspend fun commitLogin(candidate: Session, epoch: Int) {
+    suspend fun commitLogin(candidate: Session, epoch: Int, recoverUnreadable: Boolean = true) {
         if (epoch != authEpoch) return
         if (!candidate.valid) throw MusicError("登录凭据无效")
         // Commit and epoch checks run on Main, so a cancelled login cannot resurrect a session.
-        secure.write("session", candidate.raw.toString())
+        if (recoverUnreadable && secure is SecureStore) secure.writeRestored("session", candidate.raw.toString())
+        else secure.write("session", candidate.raw.toString())
         if (epoch != authEpoch) return
         set("flutterCredentialsCopied", true)
         if (session?.id != candidate.id) {
@@ -284,7 +285,7 @@ class MusicStore(
         val value = session ?: throw MusicError("请先登录账号")
         val epoch = authEpoch
         try {
-            commitLogin(api.profile(value.cookies), epoch)
+            commitLogin(api.profile(value.cookies), epoch, recoverUnreadable = false)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (epoch == authEpoch) {
