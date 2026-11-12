@@ -30,21 +30,25 @@ fun WebDavScreen() {
         mutableStateOf(runCatching { store.secure.read("webdavPassword") }.getOrNull().orEmpty())
     }
     var busy by remember { mutableStateOf("") }
+    val focus=androidx.compose.ui.platform.LocalFocusManager.current
+    var result by remember {mutableStateOf<String?>(null)}
+    var resultTitle by remember {mutableStateOf("连接测试结果")}
     var full by remember { mutableStateOf(false) }
     var confirmFull by remember { mutableStateOf(false) }
     var pendingRestore by remember { mutableStateOf<JSONObject?>(null) }
     var fieldErrors by remember { mutableStateOf(emptyMap<String, String>()) }
-    fun save(): Boolean {
+    fun save(persist: Boolean): Boolean {
         val errors = mutableMapOf<String, String>()
         if (server.isBlank()) errors["server"] = "请输入 WebDAV 服务器地址"
         else runCatching { Backup.baseUrl(server) }.onFailure { errors["server"] = errorText(it) }
         if (username.isBlank()) errors["username"] = "请输入账号"
         if (password.isBlank()) errors["password"] = "请输入密码或授权 Token"
         fieldErrors = errors
-        if (errors.isNotEmpty()) return false
+        if (errors.isNotEmpty()) { result="请检查服务器地址、账号和密码";return false }
         Backup.baseUrl(server)
         Backup.directoryUrl(server, directory)
         if (username.isBlank() || password.isBlank()) throw MusicError("请输入账号和应用密码")
+        if (!persist) return true
         store.set("webdavUrl", server.trim())
         store.set("webdavUsername", username)
         store.set("webdavDirectory", directory)
@@ -53,14 +57,16 @@ fun WebDavScreen() {
     }
     fun action(name: String, block: suspend () -> Unit) {
         if (busy.isNotEmpty()) return
+        focus.clearFocus();result=null
+        resultTitle=when(name){"test"->"连接测试结果";"upload"->"备份结果";else->"恢复结果"}
         busy = name
         scope.launch {
             try {
-                if (!save()) return@launch
+                if (!save(name!="restore")) return@launch
                 block()
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
-                store.showError(e)
+                run {result=webDavError(e)}
             } finally {
                 busy = ""
             }
@@ -69,14 +75,14 @@ fun WebDavScreen() {
     fun upload() =
         action("upload") {
             Backup.upload(store, full)
-            store.message = "备份已上传"
+            result = "备份已上传"
         }
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxSize()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(top = LocalTopSpace.current)
-            .imePadding()
             .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
         Row(
@@ -187,7 +193,7 @@ fun WebDavScreen() {
                     onClick = {
                         action("test") {
                             Backup.test(store)
-                            store.message = "连接成功"
+                            result = "连接成功"
                         }
                     },
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -226,7 +232,7 @@ fun WebDavScreen() {
                 }
                 FeedbackFilledTonalButton(
                     enabled = busy.isEmpty(),
-                    onClick = { action("restore") { pendingRestore = Backup.download(store) } },
+                    onClick = { action("restore") { pendingRestore = Backup.download(store,server,username,password,directory) } },
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(vertical = 12.dp),
                 ) {
@@ -238,6 +244,11 @@ fun WebDavScreen() {
                 }
             }
         }
+    }
+    if(busy.isEmpty()) result?.let { message ->
+        AlertDialog(onDismissRequest={result=null},title={Text(resultTitle)},
+            text={Text(message,Modifier.verticalScroll(rememberScrollState()))},
+            confirmButton={FeedbackTextButton(onClick={result=null}){Text("知道了")}})
     }
     if (confirmFull)
         ConfirmDialog(
@@ -251,14 +262,15 @@ fun WebDavScreen() {
     pendingRestore?.let { data ->
         ConfirmDialog(
             "恢复备份？",
-            if (data.str("backup_mode") == "full") "将停止播放并覆盖备份中的设置、队列和登录凭据。"
+            if (data.str("backup_mode") == "full") "将恢复设置和队列；登录凭据通过验证后才替换当前会话。密钥不可用时先保留并校验原密文，保留密文不等于恢复旧资料。"
             else "将停止播放并覆盖备份中的设置和队列，保留当前账号。",
             { pendingRestore = null },
         ) {
             pendingRestore = null
             action("restore") {
-                Backup.restore(store, data)
-                store.message = "备份已恢复"
+                result = Backup.restore(store, data)
+                server=store.string("webdavUrl");username=store.string("webdavUsername");directory=store.string("webdavDirectory","RedMusic")
+                password=store.secure.read("webdavPassword").orEmpty()
             }
         }
     }

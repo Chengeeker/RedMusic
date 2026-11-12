@@ -1,14 +1,14 @@
 param([string]$GradleExecutable = (Join-Path $PSScriptRoot 'gradlew.bat'))
 $ErrorActionPreference = 'Stop'
 $nativeRoot = $PSScriptRoot
-$projectRoot = Split-Path $nativeRoot -Parent
+$projectRoot = $nativeRoot
 $taskTemp = Join-Path $projectRoot '.local\tmp'
 New-Item -ItemType Directory -Force -Path $taskTemp | Out-Null
 $env:JAVA_HOME = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { Join-Path $env:USERPROFILE '.gradle/jdks/eclipse_adoptium-21-amd64-windows.2' }
-$env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+$env:ANDROID_HOME = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
 $env:TEMP = $taskTemp
 $env:TMP = $taskTemp
-$env:JAVA_TOOL_OPTIONS = "-Djdk.net.unixdomain.tmpdir=$taskTemp -Djava.io.tmpdir=$taskTemp"
+$env:JAVA_TOOL_OPTIONS = "`"-Djdk.net.unixdomain.tmpdir=$taskTemp`" `"-Djava.io.tmpdir=$taskTemp`""
 if (-not (Test-Path -LiteralPath (Join-Path $projectRoot '.local\signing\key.properties'))) {
     throw 'Restore the original signing configuration before building.'
 }

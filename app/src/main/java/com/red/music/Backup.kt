@@ -1,6 +1,8 @@
 package com.red.music
 
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -131,6 +133,8 @@ object Backup {
     }
 
     fun export(store: MusicStore, full: Boolean): JSONObject {
+        val account=store.session;val epoch=store.backupEpoch
+        check(!full || account!=null || store.secure.read("session")==null){"本机登录尚未成功读取，已停止全量备份，避免覆盖云端账号资料"}
         store.player?.persist()
         val preferences = JSONObject()
         keys.forEach { if (store.prefs.has(it)) preferences.put(it, store.prefs.get(it)) }
@@ -146,47 +150,64 @@ object Backup {
                     put(
                         "credentials",
                         json(
-                            "cloudmusic" to store.session?.raw,
+                            "cloudmusic" to account?.raw,
                             "webdavPassword" to (store.secure.read("webdavPassword") ?: ""),
                         ),
                     )
+                check(store.backupEpoch==epoch && store.session===account){"账号已改变，请重新备份"}
+                put("accountMode",if(account==null)"GUEST"else"COOKIE")
                 validate(this)
             }
     }
 
-    fun restore(store: MusicStore, backup: JSONObject) {
-        val values = validate(backup)
-        val previous = JSONObject(store.prefs.toString())
-        val oldSession = store.session
-        val oldPassword = store.secure.read("webdavPassword")
-        val full = backup.str("backup_mode") == "full"
-        store.player?.stopPlayback()
-        store.downloads.cancel()
+    private val restoreMutex=kotlinx.coroutines.sync.Mutex()
+    suspend fun restore(store: MusicStore, backup: JSONObject,verify:suspend (Session)->Session={store.api.profile(it.cookies)}):String = restoreMutex.withLock {
+        val values=validate(backup)
+        val previous=JSONObject(store.prefs.toString());val oldSession=store.session;val epoch=store.backupEpoch
+        val secure=store.secure as? SecureStore;val oldEncrypted=secure?.encryptedSnapshot()
+        val oldPassword=if(secure==null)store.secure.read("webdavPassword")else null
+        val full=backup.str("backup_mode")=="full"
+        val candidate=if(full)backup.obj("credentials").optJSONObject("cloudmusic")?.let(::Session)else null
+        var verified:Session?=null
+        if(candidate!=null) {
+            try{verified=verify(candidate).also{check(it.id==candidate.id){"登录校验账号不匹配"}}}
+            catch(e:kotlinx.coroutines.CancellationException){throw e}
+            catch(_:Exception){}
+        }
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        check(store.backupEpoch==epoch && store.session===oldSession && store.prefs.toString()==previous.toString()) {"账号或设置已改变，请重新恢复"}
+        store.player?.stopPlayback();store.downloads.cancel()
+        val next=JSONObject(previous.toString())
+        if(values.optInt("repeat")==3)values.put("repeat",2)
+        values.keys().forEach{next.put(it,values.get(it))}
+        if(verified!=null)next.put("flutterCredentialsCopied",true)
+        var appliedEncrypted:Map<String,*>?=null;var appliedEpoch:Int?=null;var wroteSettings=false
         try {
-            if (full) {
-                val credentials = backup.getJSONObject("credentials")
-                store.restoreSession(credentials.optJSONObject("cloudmusic")?.let(::Session))
-                store.secure.write("webdavPassword", credentials.getString("webdavPassword"))
-            } else if (
-                values.has("webdavUrl") && values.str("webdavUrl") != previous.str("webdavUrl") ||
-                    values.has("webdavUsername") &&
-                        values.str("webdavUsername") != previous.str("webdavUsername")
-            )
-                store.secure.write("webdavPassword", null)
-            if (values.optInt("repeat") == 3) values.put("repeat", 2)
-            val next = JSONObject(previous.toString())
-            values.keys().forEach { next.put(it, values.get(it)) }
-            store.replace(next)
-            store.player?.engine?.stop()
-            store.player?.engine?.clearMediaItems()
-            store.player?.restore()
-        } catch (e: Exception) {
-            store.replace(previous)
-            if (full) store.restoreSession(oldSession)
-            store.secure.write("webdavPassword", oldPassword)
-            store.replace(previous)
-            store.player?.restore()
+            store.replace(next);wroteSettings=true
+            if(full) {
+                val password=backup.obj("credentials").getString("webdavPassword")
+                if(secure!=null)secure.writeRestored("webdavPassword",password)else store.secure.write("webdavPassword",password)
+                appliedEncrypted=secure?.encryptedSnapshot()
+                if(verified!=null){store.restoreSession(verified,epoch);appliedEpoch=store.backupEpoch;appliedEncrypted=secure?.encryptedSnapshot()}
+            }else if(listOf("webdavUrl","webdavUsername").any{values.has(it)&&values.get(it)!=previous.opt(it)}) {
+                store.secure.write("webdavPassword",null);appliedEncrypted=secure?.encryptedSnapshot()
+            }
+            store.player?.engine?.stop();store.player?.engine?.clearMediaItems();store.player?.restore()
+        }catch(e:Exception){
+            try {
+                if(secure!=null&&appliedEncrypted!=null&&oldEncrypted!=null)secure.rollbackEncrypted(appliedEncrypted,oldEncrypted)
+                if(secure==null&&store.backupEpoch==(appliedEpoch?:epoch))store.secure.write("webdavPassword",oldPassword)
+                appliedEpoch?.let{store.rollbackBackupSession(oldSession,it)}
+                if(wroteSettings&&store.prefs.toString()==next.toString())store.replace(previous)
+                store.player?.restore()
+            }catch(rollback:Exception){e.addSuppressed(rollback)}
             throw e
+        }
+        when {
+            verified!=null->"设置和本地资料已恢复，账号登录已通过验证并恢复。"
+            candidate!=null->"资料已恢复，但账号登录未恢复，请重试或重新登录。当前会话保持不变。"
+            full->"设置和本地资料已恢复。备份未包含有效登录凭据，当前会话保持不变。"
+            else->"设置和本地资料已恢复，当前账号登录保持不变。"
         }
     }
 
@@ -213,46 +234,12 @@ object Backup {
         return baseUrl(server).newBuilder().addPathSegment(directory).addPathSegment("").build()
     }
 
-    private suspend fun request(
-        store: MusicStore,
-        url: HttpUrl,
-        method: String,
-        bytes: ByteArray? = null,
-    ): Pair<Int, ByteArray> =
-        withContext(Dispatchers.IO) {
-            val body =
-                if (method in listOf("GET", "HEAD")) null
-                else
-                    (bytes ?: ByteArray(0)).toRequestBody(
-                        "application/json; charset=utf-8".toMediaType()
-                    )
-            val request =
-                Request.Builder()
-                    .url(url)
-                    .method(method, body)
-                    .header(
-                        "Authorization",
-                        Credentials.basic(
-                            store.string("webdavUsername"),
-                            store.secure.read("webdavPassword") ?: "",
-                        ),
-                    )
-            if (method == "PROPFIND") request.header("Depth", "0")
-            publicHttp.newCall(request.build()).await().use { response ->
-                if ((response.body?.contentLength() ?: 0) > MAX_BYTES) throw MusicError("备份超过大小限制")
-                val out = ByteArrayOutputStream()
-                response.body?.byteStream()?.use { input ->
-                    val buffer = ByteArray(8192)
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        if (out.size() + n > MAX_BYTES) throw MusicError("备份超过大小限制")
-                        out.write(buffer, 0, n)
-                    }
-                }
-                response.code to out.toByteArray()
-            }
-        }
+    private val transport = WebDavTransport(publicHttp, MAX_BYTES.toLong())
+    private suspend fun request(store: MusicStore, url: HttpUrl, method: String, bytes: ByteArray? = null, authorization: String? = null): Pair<Int, ByteArray> {
+        val response = transport.request(url, method, (authorization ?: Credentials.basic(store.string("webdavUsername"), store.secure.read("webdavPassword") ?: "", Charsets.UTF_8)), bytes)
+        response.requireStatus(if (method == "GET") "下载" else method, if (method == "MKCOL") setOf(200, 201, 405) else setOf(200, 201, 204, 207))
+        return response.code to response.bytes
+    }
 
     suspend fun test(store: MusicStore) {
         if (
@@ -282,12 +269,13 @@ object Backup {
         if (historical.first !in listOf(200, 201, 204)) throw MusicError("最新备份已保存，但历史副本上传失败")
     }
 
-    suspend fun download(store: MusicStore): JSONObject {
+    suspend fun download(store: MusicStore, server: String = store.string("webdavUrl"), username: String = store.string("webdavUsername"),
+        password: String = store.secure.read("webdavPassword").orEmpty(), directory: String = store.string("webdavDirectory", "RedMusic")): JSONObject {
         val url =
-            directoryUrl(store.string("webdavUrl"), store.string("webdavDirectory", "RedMusic"))
+            directoryUrl(server, directory)
                 .resolve("backup_redmusic_latest.json")!!
-        val (code, bytes) = request(store, url, "GET")
+        val (code, bytes) = request(store, url, "GET", authorization = Credentials.basic(username,password,Charsets.UTF_8))
         if (code != 200) throw MusicError("下载备份失败")
-        return JSONObject(String(bytes, Charsets.UTF_8)).also { validate(it) }
+        return WebDavResponse(code, bytes, null).json().also { validate(it) }
     }
 }

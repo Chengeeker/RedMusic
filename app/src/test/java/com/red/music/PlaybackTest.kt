@@ -170,6 +170,7 @@ class PlaybackTest {
             awaitUntil { ready.count == 0L }
             player.toggle()
             assertFalse(player.requestedPlay)
+            kotlinx.coroutines.runBlocking {
             Backup.restore(
                 store,
                 json(
@@ -184,6 +185,7 @@ class PlaybackTest {
                         ),
                 ),
             )
+            }
             release.countDown()
             Thread.sleep(100)
             shadowOf(Looper.getMainLooper()).idle()

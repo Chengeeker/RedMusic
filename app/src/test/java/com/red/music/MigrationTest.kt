@@ -94,6 +94,21 @@ class MigrationTest {
         assertTrue("operation timed out", condition())
     }
 
+    @Test fun backupValidationFailureAndNewerLoginCannotOverwriteCurrentSession()=runBlocking {
+        val secrets=MemorySecrets();val store=MusicStore(context,api(),secrets)
+        try {
+            store.commitLogin(session(1),store.beginLogin());store.set("colorIndex",0)
+            val data=json("app" to "redmusic","schema" to 1,"backup_mode" to "full","preferences" to json("colorIndex" to 2),"credentials" to json("cloudmusic" to session(2).raw,"webdavPassword" to "synthetic"))
+            val message=Backup.restore(store,data){error("synthetic rejection")}
+            assertTrue(message.contains("账号登录未恢复"));assertEquals(1L,store.session?.id);assertEquals(2,store.int("colorIndex"))
+            store.set("colorIndex",0)
+            try{Backup.restore(store,data){store.commitLogin(session(3),store.beginLogin());it};fail("Stale result must be rejected")}
+            catch(_:IllegalStateException){}
+            assertEquals(3L,store.session?.id);assertEquals(0,store.int("colorIndex"))
+            assertTrue(Backup.restore(store,data){it}.contains("通过验证"));assertEquals(2L,store.session?.id)
+        }finally{store.scope.cancel()}
+    }
+
     @Test
     fun oldPreferencesImportOnceWithoutChangingFlutterFiles() {
         val old = context.getSharedPreferences("FlutterSharedPreferences", 0)
@@ -158,7 +173,7 @@ class MigrationTest {
                 "backup_mode" to "safe",
                 "preferences" to json("quality" to "invalid"),
             )
-        assertThrows(MusicError::class.java) { Backup.restore(store, bad) }
+        assertThrows(MusicError::class.java) { runBlocking { Backup.restore(store, bad) } }
         assertEquals(before, store.prefs.toString())
         val full =
             json(
@@ -169,7 +184,7 @@ class MigrationTest {
                 "credentials" to json("cloudmusic" to session(2).raw, "webdavPassword" to "new"),
             )
         secrets.failPassword = true
-        assertThrows(MusicError::class.java) { Backup.restore(store, full) }
+        assertThrows(MusicError::class.java) { runBlocking { Backup.restore(store, full) } }
         assertEquals(3, store.int("colorIndex"))
         assertEquals(1L, store.session?.id)
         assertEquals("original", secrets.read("webdavPassword"))

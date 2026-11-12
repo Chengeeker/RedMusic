@@ -32,15 +32,17 @@ interface Secrets {
     fun write(name: String, value: String?)
 }
 
-class SecureStore(context: Context) : Secrets {
+class SecureStore(private val context: Context, private val keyProvider: ((Boolean)->SecretKey)? = null) : Secrets {
     private val prefs =
         context.getSharedPreferences("redmusic_compose_secrets", Context.MODE_PRIVATE)
     private val alias = "redmusic_compose_aes"
 
-    private fun key(): SecretKey {
+    private fun key(create: Boolean = true): SecretKey {
+        keyProvider?.let { return it(create) }
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        return store.getKey(alias, null) as? SecretKey
-            ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        (store.getKey(alias, null) as? SecretKey)?.let{return it}
+        if(!create)throw SecretReadFailure(SecretFailureKind.MISSING_KEY)
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
                 .apply {
                     init(
                         KeyGenParameterSpec.Builder(
@@ -56,23 +58,35 @@ class SecureStore(context: Context) : Secrets {
     }
 
     @Synchronized
-    override fun read(name: String): String? {
-        val raw = prefs.getString(name, null) ?: return null
+    override fun read(name: String): String? = readEncrypted {
+        val raw = prefs.getString(name, null) ?: return@readEncrypted null
         val parts = raw.split('.')
-        require(parts.size == 2)
+        require(parts.size == 2 && Base64.decode(parts[0], Base64.NO_WRAP).size==12 && Base64.decode(parts[1],Base64.NO_WRAP).size in 16..(16*1024*1024))
         val cipher =
             Cipher.getInstance("AES/GCM/NoPadding").apply {
                 init(
                     Cipher.DECRYPT_MODE,
-                    key(),
+                    key(false),
                     GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)),
                 )
             }
-        return String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
+        String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
     }
 
     @Synchronized
-    override fun write(name: String, value: String?) {
+    override fun write(name: String, value: String?) {read(name);writeValue(name,value)}
+    @Synchronized internal fun writeRestored(name: String,value:String?) {
+        try {read(name)}catch(e:SecretReadFailure){if(!e.recoverable)throw e;archiveEncryptedFile(context,File(context.applicationInfo.dataDir,"shared_prefs/redmusic_compose_secrets.xml"))}
+        writeValue(name,value)
+    }
+    @Synchronized internal fun encryptedSnapshot():Map<String,*> = prefs.all.toMap()
+    @Synchronized internal fun rollbackEncrypted(expected:Map<String,*>, original:Map<String,*>) {
+        val changed=(expected.keys+original.keys).filter{expected[it]!=original[it]}
+        check(changed.all{prefs.all[it]==expected[it]}){"账号已改变，保留最新资料"}
+        check(prefs.edit().also{edit->changed.forEach{key->val value=original[key];if(value is String)edit.putString(key,value)else edit.remove(key)}}.commit()){"加密资料回滚未完成"}
+    }
+    private fun writeValue(name: String,value:String?) {
+        val previous=prefs.getString(name,null)
         val editor = prefs.edit()
         if (value == null) editor.remove(name)
         else {
@@ -86,7 +100,10 @@ class SecureStore(context: Context) : Secrets {
                     Base64.encodeToString(encrypted, Base64.NO_WRAP),
             )
         }
-        if (!editor.commit()) throw MusicError("安全存储写入失败")
+        if (!editor.commit()) {
+            check(prefs.edit().putString(name,previous).commit()){"安全存储写入失败且回滚未完成"}
+            throw MusicError("安全存储写入失败")
+        }
     }
 }
 
@@ -184,6 +201,7 @@ class MusicStore(
                     val saved =
                         withContext(Dispatchers.IO) { secure.read("session") }
                             ?.let { Session(JSONObject(it)) }
+                    if(saved!=null && !saved.valid)throw SecretReadFailure(SecretFailureKind.FORMAT)
                     if (epoch == authEpoch && saved?.valid == true) {
                         session = saved
                         api.session = saved
@@ -197,7 +215,7 @@ class MusicStore(
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     if (epoch == authEpoch) {
-                        if (e is MusicError && e.code in listOf(301, 302, 401)) logout()
+                        if (e is MusicError && e.code in listOf(301, 302, 401)){beginLogin();session=null;api.session=null}
                         restoreError = errorText(e)
                         message = restoreError
                     }
@@ -270,7 +288,7 @@ class MusicStore(
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             if (epoch == authEpoch) {
-                if (e is MusicError && e.code in listOf(301, 302, 401)) logout()
+                if (e is MusicError && e.code in listOf(301, 302, 401)){beginLogin();session=null;api.session=null}
                 restoreError = errorText(e)
             }
             throw e
@@ -290,12 +308,14 @@ class MusicStore(
         lyricCache.clear()
     }
 
-    fun restoreSession(value: Session?) {
+    internal val backupEpoch get()=authEpoch
+    internal fun rollbackBackupSession(value:Session?,expectedEpoch:Int) {
+        check(authEpoch==expectedEpoch){"账号已改变，保留当前会话"};beginLogin();session=value;api.session=value
+    }
+    fun restoreSession(value: Session?, expectedEpoch: Int = authEpoch) {
+        check(authEpoch==expectedEpoch){"账号已改变，请重新恢复"}
+        if(secure is SecureStore)secure.writeRestored("session",value?.raw?.toString())else secure.write("session",value?.raw?.toString())
         beginLogin()
-        set("flutterCredentialsCopied", true)
-        downloads.cancel()
-        player?.clear()
-        secure.write("session", value?.raw?.toString())
         session = value
         api.session = value
     }

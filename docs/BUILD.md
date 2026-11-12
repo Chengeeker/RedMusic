@@ -1,6 +1,6 @@
 # Android build
 
-Open the `compose` directory in Android Studio with JDK 21 and Android SDK 36, or run the Gradle wrapper from that directory:
+Open the repository root in Android Studio with JDK 21 and Android SDK 36, or run the Gradle wrapper from that directory:
 
 ```powershell
 .\gradlew.bat :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease

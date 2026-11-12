@@ -1,3 +1,3 @@
-param([string]$GradleExecutable = (Join-Path $PSScriptRoot '..\compose\gradlew.bat'))
+param([string]$GradleExecutable = (Join-Path $PSScriptRoot '..\gradlew.bat'))
 $ErrorActionPreference = 'Stop'
-& (Join-Path $PSScriptRoot '..\compose\build_release.ps1') -GradleExecutable $GradleExecutable
+& (Join-Path $PSScriptRoot '..\build_release.ps1') -GradleExecutable $GradleExecutable
