@@ -125,7 +125,7 @@ class UiParityTest {
                 ) {
                     key(route, dark) {
                         val tab = listOf("discover", "search", "library").indexOf(route.type)
-                        MusicPage(if (tab >= 0) null else route, tab.coerceAtLeast(0), {}, {}) {
+                        MusicPage(if (tab >= 0) null else route, tab.coerceAtLeast(0), {}, {}, miniDismissed = false, onDismissMini = {}, onRestoreMini = {}) {
                             when (route.type) {
                                 "discover" -> Discover()
                                 "search" -> Search()
