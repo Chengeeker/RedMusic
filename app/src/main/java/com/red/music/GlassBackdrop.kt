@@ -149,12 +149,6 @@ fun FrostedHeader() {
                     listOf(colors.background.copy(alpha = .95f), Color.Transparent)
                 )
             )
-            drawLine(
-                colors.outlineVariant.copy(alpha = .24f),
-                Offset(0f, size.height),
-                Offset(size.width, size.height),
-                .5.dp.toPx(),
-            )
         }
     }
 }

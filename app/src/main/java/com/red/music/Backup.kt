@@ -59,6 +59,7 @@ object Backup {
             "webdavUrl",
             "webdavUsername",
             "webdavDirectory",
+            "miniPlayerRecovery",
         )
     val keys = boolKeys + ranges.keys + strings + "appTextScale"
 
@@ -102,6 +103,8 @@ object Backup {
                 throw MusicError("备份字体比例无效")
             if (key in listOf("quality", "downloadQuality") && value !in qualities)
                 throw MusicError("备份音质无效")
+            if (key == "miniPlayerRecovery" && value !in listOf("manual", "track", "resume"))
+                throw MusicError("迷你播放器恢复选项无效")
             if (key in listOf("queue", "history")) {
                 val array =
                     try {

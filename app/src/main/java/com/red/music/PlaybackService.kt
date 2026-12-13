@@ -65,6 +65,9 @@ class PlaybackService : MediaSessionService() {
     var repeat by mutableIntStateOf(0)
         private set
 
+    var speed by mutableFloatStateOf(1f)
+        private set
+
     val current
         get() = queue.getOrNull(index)
 
@@ -566,6 +569,11 @@ class PlaybackService : MediaSessionService() {
         repeat = value.coerceIn(0, 2)
         refreshModeButtons()
         persist()
+    }
+
+    fun updateSpeed(value: Float) {
+        speed = value.coerceIn(.5f, 2f)
+        engine.setPlaybackSpeed(speed)
     }
 
     fun remove(at: Int) {

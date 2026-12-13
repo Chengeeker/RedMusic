@@ -297,12 +297,12 @@ fun SettingsScreen(type: String) {
                 AppearanceSection("显示效果") {
                     SettingSwitch(
                         "使用液态玻璃效果",
-                        "控制液态玻璃控件；当前应用于悬浮底栏",
+                        "控制悬浮底栏和迷你播放器的玻璃材质",
                         "liquidGlass",
                         false,
                         Icons.Rounded.BlurOn,
                     )
-                    if(store.bool("liquidGlass") && store.bool("floatingNav", true)) NavigationGlassChoice(store.bool("translucentNavigationGlass", false), hapticsEnabled = store.bool("haptics", true)) { store.set("translucentNavigationGlass", it) }
+                    if(store.bool("liquidGlass")) NavigationGlassChoice(store.bool("translucentNavigationGlass", false), hapticsEnabled = store.bool("haptics", true)) { store.set("translucentNavigationGlass", it) }
                 }
                 Spacer(Modifier.height(16.dp))
                 AppearanceSection("屏幕显示") {
@@ -325,7 +325,8 @@ fun SettingsScreen(type: String) {
                     )
                 }
             }
-            "playbackSettings" ->
+            "playbackSettings" -> {
+                SectionHeading("默认音质")
                 SectionCard {
                     listOf("standard", "exhigh", "lossless").forEach { q ->
                         ChoiceRow(
@@ -337,6 +338,20 @@ fun SettingsScreen(type: String) {
                         }
                     }
                 }
+                Spacer(Modifier.height(20.dp))
+                SectionHeading("迷你播放器收起后恢复")
+                SectionCard {
+                    listOf(
+                        "manual" to ("手动恢复" to "收起后保持隐藏，可点播放器占位恢复"),
+                        "track" to ("切歌时恢复" to "自动播放下一首或切换歌曲时重新显示"),
+                        "resume" to ("切歌或恢复播放时显示" to "切歌，或暂停后再次播放时重新显示"),
+                    ).forEach { (key, copy) ->
+                        ChoiceRow(copy.first, copy.second, store.string("miniPlayerRecovery", "manual") == key) {
+                            store.set("miniPlayerRecovery", key)
+                        }
+                    }
+                }
+            }
             "lyricsSettings" -> LyricsOptions(store)
             "storageSettings" -> {
                 Text(

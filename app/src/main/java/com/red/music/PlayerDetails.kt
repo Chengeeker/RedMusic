@@ -125,6 +125,7 @@ fun LyricWheel(player: PlaybackService, song: Song, single: Boolean) {
     val highContrast =
         Settings.Secure.getInt(context.contentResolver, "high_text_contrast_enabled", 0) != 0
     val motion = motionAllowed()
+    val center = !single && store.lyricsSettings().center
     val current = visible.getOrNull(index)
     val colors = MaterialTheme.colorScheme
     val rowHeight =
@@ -196,12 +197,17 @@ fun LyricWheel(player: PlaybackService, song: Song, single: Boolean) {
                             Modifier.lyricBlur(blur.dp, text to colors)
                         else Modifier
                     ),
-                contentAlignment = Alignment.CenterStart,
+                contentAlignment = if (center) Alignment.Center else Alignment.CenterStart,
             ) {
-                Column {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = if (center) Alignment.CenterHorizontally else Alignment.Start,
+                ) {
                     val fontSize = if (single) 12f else 14f + 2f * amount
                     Text(
                         text,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = if (center) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         fontSize = fontSize.sp,
@@ -218,6 +224,8 @@ fun LyricWheel(player: PlaybackService, song: Song, single: Boolean) {
                     if (!single && hasTranslation)
                         Text(
                             line?.translation.orEmpty(),
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = if (center) androidx.compose.ui.text.style.TextAlign.Center else androidx.compose.ui.text.style.TextAlign.Start,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             fontSize = 12.sp,

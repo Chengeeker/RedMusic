@@ -13,6 +13,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.GenericShape
@@ -35,6 +37,8 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -44,6 +48,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -70,6 +79,7 @@ val LocalNavigate = staticCompositionLocalOf<(Route) -> Unit> { error("Navigatio
 val LocalSharedTransition = staticCompositionLocalOf<SharedTransitionScope?> { null }
 val LocalPlayerVisibility = staticCompositionLocalOf<AnimatedVisibilityScope?> { null }
 val LocalPlayerOpen = staticCompositionLocalOf { false }
+val LocalPlayerTransitionActive = staticCompositionLocalOf { false }
 val LocalTopSpace = staticCompositionLocalOf { 0.dp }
 val LocalBottomSpace = staticCompositionLocalOf { 24.dp }
 val LocalMiniBounds = staticCompositionLocalOf<(Rect) -> Unit> { {} }
@@ -130,6 +140,21 @@ fun RedMusic(store: MusicStore) {
     val stack = remember { mutableStateListOf<Route>() }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var playerOpen by rememberSaveable { mutableStateOf(false) }
+    val playerVisibility = remember { MutableTransitionState(false) }
+    playerVisibility.targetState = playerOpen && store.player != null
+    var miniPlayerDismissed by rememberSaveable { mutableStateOf(false) }
+    val currentSongId=store.player?.current?.id
+    val currentPlaying=store.player?.playing==true
+    val recovery=store.string("miniPlayerRecovery","manual")
+    var previousTrack by remember { mutableStateOf(currentSongId) }
+    var previousPlaying by remember { mutableStateOf(currentPlaying) }
+    LaunchedEffect(currentSongId,currentPlaying,recovery) {
+        val changedTrack=currentSongId!=previousTrack
+        val resumed=currentPlaying&&!previousPlaying
+        if(miniPlayerDismissed && (recovery=="track"&&changedTrack || recovery=="resume"&&(changedTrack||resumed)))miniPlayerDismissed=false
+        previousTrack=currentSongId
+        previousPlaying=currentPlaying
+    }
     var miniBounds by remember { mutableStateOf(Rect.Zero) }
     var moving by remember { mutableStateOf(false) }
     var returning by remember { mutableStateOf(false) }
@@ -217,6 +242,7 @@ fun RedMusic(store: MusicStore) {
                 CompositionLocalProvider(
                     LocalSharedTransition provides this,
                     LocalPlayerOpen provides playerOpen,
+                    LocalPlayerTransitionActive provides (playerVisibility.currentState || playerVisibility.targetState || !playerVisibility.isIdle),
                     LocalTextStyle provides typography.bodyMedium,
                 ) {
                     val upperMini =
@@ -239,7 +265,10 @@ fun RedMusic(store: MusicStore) {
                                 null,
                                 tab,
                                 { tab = it },
-                                { playerOpen = true },
+                                { miniPlayerDismissed=false;playerOpen = true },
+                                miniDismissed=miniPlayerDismissed,
+                                onDismissMini={miniPlayerDismissed=true},
+                                onRestoreMini={miniPlayerDismissed=false},
                                 hideMini = miniInFlight && stack.size == 1,
                                 reportMini = { anchor ->
                                     if (anchor == null) miniAnchors.remove(-1)
@@ -266,7 +295,10 @@ fun RedMusic(store: MusicStore) {
                                             route,
                                             tab,
                                             { tab = it },
-                                            { playerOpen = true },
+                                            { miniPlayerDismissed=false;playerOpen = true },
+                                            miniDismissed=miniPlayerDismissed,
+                                            onDismissMini={miniPlayerDismissed=true},
+                                            onRestoreMini={miniPlayerDismissed=false},
                                             hideMini = miniInFlight && index >= stack.lastIndex - 1,
                                             reportMini = { anchor ->
                                                 if (anchor == null) miniAnchors.remove(index)
@@ -326,7 +358,7 @@ fun RedMusic(store: MusicStore) {
                             }
                         }
                         AnimatedVisibility(
-                            playerOpen && store.player != null,
+                            visibleState = playerVisibility,
                             enter = fadeIn(tween(if (motion) 360 else 0)),
                             exit = fadeOut(tween(if (motion) 320 else 0)),
                         ) {
@@ -383,6 +415,25 @@ fun RedMusic(store: MusicStore) {
                                 }
                             }
                         }
+                        if (playerVisibility.currentState && !playerVisibility.targetState && !playerVisibility.isIdle && miniBounds.width > 0f) {
+                            val density=LocalDensity.current
+                            Box(
+                                Modifier.offset(
+                                    with(density){miniBounds.left.toDp()},
+                                    with(density){(miniBounds.top-routeOrigin).toDp()},
+                                ).size(with(density){miniBounds.width.toDp()},with(density){miniBounds.height.toDp()})
+                                    .pointerInput(Unit){awaitEachGesture {
+                                        val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+                                        down.consume();miniPlayerDismissed=false;playerOpen=true
+                                        do {val event=awaitPointerEvent(PointerEventPass.Initial);event.changes.forEach { it.consume() }} while(event.changes.any { it.pressed })
+                                    }}
+                                    .semantics {
+                                        role=Role.Button
+                                        contentDescription="立即重新打开播放器"
+                                        onClick { miniPlayerDismissed=false;playerOpen=true;true }
+                                    }
+                            )
+                        }
                         OriginalToast(store)
                     }
                 }
@@ -413,6 +464,9 @@ internal fun MusicPage(
     tab: Int,
     onTab: (Int) -> Unit,
     onPlayer: () -> Unit,
+    miniDismissed: Boolean,
+    onDismissMini: () -> Unit,
+    onRestoreMini: () -> Unit,
     hideMini: Boolean = false,
     reportMini: ((MiniAnchor?) -> Unit)? = null,
     content: @Composable () -> Unit,
@@ -501,7 +555,7 @@ internal fun MusicPage(
                                 }
                                 .then(if (hideMini) Modifier.clearAndSetSemantics {} else Modifier)
                         ) {
-                            MiniPlayer(mini, onPlayer)
+                            MiniPlayer(mini, onPlayer, miniDismissed, onDismissMini, onRestoreMini)
                         }
                     }
                     if (route == null)

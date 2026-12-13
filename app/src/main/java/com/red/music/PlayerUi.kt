@@ -8,6 +8,9 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,12 +21,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
@@ -34,6 +43,7 @@ fun SongActions(
     song: Song,
     playlist: Long? = null,
     onQuality: (() -> Unit)? = null,
+    onSpeed: (() -> Unit)? = null,
     onChanged: () -> Unit = {},
     onClose: () -> Unit,
 ) {
@@ -73,6 +83,8 @@ fun SongActions(
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (onQuality != null)
                     Entry("播放音质", icon = Icons.Outlined.HighQuality) { onQuality() }
+                if (onSpeed != null)
+                    Entry("播放速度", icon = Icons.Rounded.Speed) { onSpeed() }
                 Entry("加入播放队列", icon = Icons.Rounded.PlaylistAdd) {
                     store.player?.enqueue(song)
                     onClose()
@@ -307,21 +319,96 @@ fun QualityDialog(song: Song? = null, onClose: () -> Unit, onSelect: (String) ->
 }
 
 @Composable
-fun MiniPlayer(player: PlaybackService, onOpen: () -> Unit) {
+fun MiniPlayer(
+    player: PlaybackService,
+    onOpen: () -> Unit,
+    dismissed: Boolean,
+    onDismiss: () -> Unit,
+    onRestore: () -> Unit,
+) {
     val song = player.current ?: return
+    val musicStore=LocalMusic.current
+    val dark=MaterialTheme.colorScheme.background.luminance()<.5f
+    val glassEnabled=musicStore.bool("liquidGlass")&&!LocalPlayerOpen.current
+    val glassText=if(glassEnabled)miniPlayerGlassTextColor(dark)else MaterialTheme.colorScheme.onSurface
+    val glassSecondary=if(glassEnabled)glassText.copy(alpha=.9f)else MaterialTheme.colorScheme.onSurfaceVariant
     val reportBounds = LocalMiniBounds.current
     val active = LocalPageActive.current
-    var queue by remember { mutableStateOf(false) }
+    val screenHeight=LocalConfiguration.current.screenHeightDp.dp
+    var showInlineQueue by remember { mutableStateOf(false) }
+    BackHandler(showInlineQueue) { showInlineQueue=false }
     var target by remember(song.id, player.index) { mutableIntStateOf(-1) }
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    val scope=rememberCoroutineScope()
+    var dismissDrag by remember { mutableFloatStateOf(0f) }
+    var restoreJob by remember { mutableStateOf<Job?>(null) }
+    fun springBack(){restoreJob?.cancel();restoreJob=scope.launch{Animatable(dismissDrag).animateTo(0f,tween(160)){dismissDrag=value}}}
+    val dismissGesture=Modifier.pointerInput(Unit){
+        val touchSlop=7.dp.toPx();val threshold=14.dp.toPx();val minimumFling=550.dp.toPx();val barHeight=74.dp.toPx()
+        awaitEachGesture {
+            val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+            if(down.position.y<size.height-barHeight){do{val event=awaitPointerEvent(PointerEventPass.Initial)}while(event.changes.any{it.pressed});return@awaitEachGesture}
+            val tracker=VelocityTracker().apply{addPosition(down.uptimeMillis,down.position)}
+            var vertical=false;var horizontal=false;var completed=false
+            do{
+                val event=awaitPointerEvent(PointerEventPass.Initial);val change=event.changes.firstOrNull{it.id==down.id}?:break
+                tracker.addPosition(change.uptimeMillis,change.position)
+                val dx=change.position.x-down.position.x;val dy=change.position.y-down.position.y
+                if(!vertical&&!horizontal)when{
+                    dy>touchSlop&&dy>kotlin.math.abs(dx)*1.05f->{vertical=true;restoreJob?.cancel()}
+                    kotlin.math.abs(dx)>touchSlop&&kotlin.math.abs(dx)>kotlin.math.abs(dy)*1.45f->horizontal=true
+                }
+                if(vertical){dismissDrag=(dy.coerceAtLeast(0f)*.65f).coerceAtMost(44.dp.toPx());change.consume()}
+                if(!change.pressed){completed=true
+                    val dismiss=vertical&&dy>0&&dy>kotlin.math.abs(dx)*1.05f&&(dy>=threshold||dy>=threshold*.55f&&tracker.calculateVelocity().y>=minimumFling)
+                    if(dismiss){showInlineQueue=false;dismissDrag=0f;onDismiss()}else if(dismissDrag>0f)springBack()
+                    break
+                }
+            }while(true)
+            if(!completed&&vertical&&dismissDrag>0f)springBack()
+        }
+    }
+    Box(Modifier.fillMaxWidth().then(dismissGesture)) { Surface(
+        color = if(glassEnabled)Color.Transparent else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = glassText,
+        shadowElevation = if(glassEnabled)5.dp else 0.dp,
         shape = RoundedCornerShape(24.dp),
-        modifier =
-            Modifier.padding(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 6.dp)
+        modifier = Modifier.padding(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 6.dp)
+                .graphicsLayer { translationY=dismissDrag }
                 .onGloballyPositioned { if (active) reportBounds(it.boundsInRoot()) },
     ) {
+        Box {
+        if(glassEnabled)MiniPlayerGlassBackground(Modifier.matchParentSize(),musicStore.bool("translucentNavigationGlass",false))
         Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            AnimatedVisibility(showInlineQueue) {
+                val height=minOf(42.dp+52.dp*player.queue.size.coerceIn(0,50),(screenHeight*.5f-86.dp).coerceAtLeast(42.dp))
+                Column(Modifier.fillMaxWidth().height(height)) {
+                    Row(Modifier.fillMaxWidth().height(42.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text("播放队列 · ${player.queue.size}首",style=MaterialTheme.typography.labelMedium,color=glassSecondary)
+                        Spacer(Modifier.weight(1f));IconButton(onClick={showInlineQueue=false},modifier=Modifier.size(36.dp)){Icon(Icons.Rounded.Close,"收起播放队列",Modifier.size(18.dp))}
+                    }
+                    HorizontalDivider(thickness=.5.dp,color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.35f))
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f),state=rememberLazyListState(player.index.coerceAtLeast(0))) {
+                        itemsIndexed(player.queue,key={index,item->"${item.id}-$index"}){index,item->
+                            Row(Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(13.dp))
+                                .background(if(index==player.index)MaterialTheme.colorScheme.primary.copy(alpha=.08f) else Color.Transparent)
+                                .musicClickable { showInlineQueue=false;player.select(index) }.padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
+                                Cover(item.cover,34.dp);Spacer(Modifier.width(9.dp));Column(Modifier.weight(1f)){
+                                    Text(item.name,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.bodySmall,fontWeight=if(index==player.index)FontWeight.SemiBold else FontWeight.Medium)
+                                    Text(item.artist,maxLines=1,overflow=TextOverflow.Ellipsis,style=MaterialTheme.typography.labelSmall,color=glassSecondary)
+                                }
+                                if(index==player.index)Icon(Icons.Rounded.GraphicEq,"正在播放",Modifier.size(17.dp),tint=MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+            if(dismissed){
+                Row(Modifier.fillMaxWidth().height(66.dp).musicClickable(onClick=onRestore).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+                    Icon(Icons.Rounded.MusicNote,"恢复播放器",Modifier.size(24.dp),tint=MaterialTheme.colorScheme.primary);Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)){Text("音乐仍在播放",style=MaterialTheme.typography.titleSmall,maxLines=1);Text("点按恢复迷你播放器",style=MaterialTheme.typography.bodySmall,color=glassSecondary,maxLines=1)}
+                    Icon(Icons.Rounded.KeyboardArrowUp,"恢复播放器")
+                }
+            } else Row(verticalAlignment = Alignment.CenterVertically) {
                 SwipePanels(
                     key = Pair(song.id, player.index),
                     neighbor = { step ->
@@ -369,7 +456,7 @@ fun MiniPlayer(player: PlaybackService, onOpen: () -> Unit) {
                                     value.name,
                                     style =
                                         MaterialTheme.typography.titleSmall.copy(
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = glassSecondary
                                         ),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -380,7 +467,7 @@ fun MiniPlayer(player: PlaybackService, onOpen: () -> Unit) {
                                     "前奏",
                                     style =
                                         MaterialTheme.typography.bodySmall.copy(
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = glassSecondary
                                         ),
                                     maxLines = 1,
                                 )
@@ -393,27 +480,13 @@ fun MiniPlayer(player: PlaybackService, onOpen: () -> Unit) {
                 ) {
                     player.toggle()
                 }
-                ActionIcon("播放队列", Icons.Rounded.QueueMusic) { queue = true }
+                ActionIcon("播放队列", Icons.Rounded.QueueMusic) { showInlineQueue = !showInlineQueue }
                 Spacer(Modifier.width(4.dp))
             }
-            MiniProgress(player)
+        }
         }
     }
-    if (queue) QueueSheet(player) { queue = false }
-}
-
-@Composable
-private fun MiniProgress(player: PlaybackService) {
-    LinearProgressIndicator(
-        progress = {
-            if (player.duration > 0) (player.position.toFloat() / player.duration).coerceIn(0f, 1f)
-            else 0f
-        },
-        modifier = Modifier.fillMaxWidth().height(2.dp),
-        trackColor = androidx.compose.ui.graphics.Color.Transparent,
-        gapSize = 0.dp,
-        drawStopIndicator = {},
-    )
+    }
 }
 
 @Composable
@@ -429,6 +502,7 @@ fun PlayerScreen(player: PlaybackService, onClose: () -> Unit) {
     var actions by remember { mutableStateOf(false) }
     var queue by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(false) }
+    var speed by remember { mutableStateOf(false) }
     BackHandler { if (lyricsOpen) lyricsOpen = false else onClose() }
     val scheme = artworkColors(song?.cover.orEmpty())
     val pureBlack = scheme.surface == androidx.compose.ui.graphics.Color.Black
@@ -533,6 +607,10 @@ fun PlayerScreen(player: PlaybackService, onClose: () -> Unit) {
                             actions = false
                             quality = true
                         },
+                        onSpeed = {
+                            actions = false
+                            speed = true
+                        },
                     ) {
                         actions = false
                     }
@@ -541,7 +619,20 @@ fun PlayerScreen(player: PlaybackService, onClose: () -> Unit) {
                         store.set("quality", q)
                         quality = false
                     }
+                if (speed) PlaybackSpeedSheet(player) { speed=false }
                 if (queue) QueueSheet(player) { queue = false }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackSpeedSheet(player: PlaybackService, onClose: () -> Unit) {
+    OriginalBottomSheet(onDismissRequest=onClose,maxHeightFraction=.5f) {
+        Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+            Text("播放速度",Modifier.padding(start=20.dp,top=14.dp,bottom=8.dp),style=MaterialTheme.typography.titleLarge)
+            listOf(.5f,.75f,1f,1.25f,1.5f,2f).forEach { value ->
+                ChoiceRow("${value}×",selected=player.speed==value){player.updateSpeed(value);onClose()}
             }
         }
     }
