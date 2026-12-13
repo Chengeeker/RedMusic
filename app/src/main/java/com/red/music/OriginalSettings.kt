@@ -297,7 +297,7 @@ fun SettingsScreen(type: String) {
                 AppearanceSection("显示效果") {
                     SettingSwitch(
                         "使用液态玻璃效果",
-                        "控制悬浮底栏和迷你播放器的玻璃材质",
+                        "用于悬浮底栏、迷你播放器和更多操作菜单",
                         "liquidGlass",
                         false,
                         Icons.Rounded.BlurOn,

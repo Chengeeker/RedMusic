@@ -227,13 +227,14 @@ fun OriginalAlertDialog(
 fun OriginalBottomSheet(
     onDismissRequest: () -> Unit,
     maxHeightFraction: Float = .5625f,
+    musicMenu: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    ModalBottomSheet(
+    val store = if (musicMenu) LocalMusic.current else null
+    MusicBottomSheet(
         onDismissRequest = onDismissRequest,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = originalSheetColor(MaterialTheme.colorScheme),
+        solid = originalSheetColor(MaterialTheme.colorScheme),
+        translucent = if (store != null && store.bool("liquidGlass")) store.bool("translucentNavigationGlass") else null,
         modifier =
             Modifier.heightIn(
                 max =
@@ -241,18 +242,6 @@ fun OriginalBottomSheet(
                             maxHeightFraction)
                         .dp
             ),
-        scrimColor = Color.Black.copy(alpha = .54f),
-        dragHandle = {
-            Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
-                Box(
-                    Modifier.size(38.dp, 4.5.dp)
-                        .background(
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .4f),
-                            RoundedCornerShape(3.dp),
-                        )
-                )
-            }
-        },
         content = content,
     )
 }

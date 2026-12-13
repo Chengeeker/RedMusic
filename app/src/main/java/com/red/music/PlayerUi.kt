@@ -73,7 +73,7 @@ fun SongActions(
         }
     }
     if (!quality && !choosePlaylist && !chooseArtist && !confirmRemove)
-        OriginalBottomSheet(onDismissRequest = onClose, maxHeightFraction = 1.0f) {
+        OriginalBottomSheet(onDismissRequest = onClose, maxHeightFraction = 1.0f, musicMenu = true) {
             Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
                 OriginalListItem(
                     headlineContent = { Text(song.name) },

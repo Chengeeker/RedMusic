@@ -229,7 +229,9 @@ fun RedMusic(store: MusicStore) {
             }
         }
     }
+    val menuHost = remember { MusicMenuHost() }
     CompositionLocalProvider(
+        LocalMusicMenuHost provides menuHost,
         LocalMusic provides store,
         LocalNavigate provides navigate,
         LocalBack provides back,
@@ -253,7 +255,7 @@ fun RedMusic(store: MusicStore) {
                         if (upperMini != null) miniAnchors[stack.lastIndex - 1] else null
                     val miniInFlight = lowerMini != null
                     Box(
-                        Modifier.fillMaxSize().background(colors.background).onGloballyPositioned {
+                        Modifier.fillMaxSize().then(menuHost.capture).background(colors.background).onGloballyPositioned {
                             routeOrigin = it.positionInRoot().y
                         }
                     ) {
@@ -1329,7 +1331,7 @@ fun Collection(route: Route) {
         }
     }
     if (menu)
-        OriginalBottomSheet(onDismissRequest = { menu = false }) {
+        OriginalBottomSheet(onDismissRequest = { menu = false }, musicMenu = true) {
             Column(Modifier.navigationBarsPadding()) {
                 if (editable) {
                     Entry("重命名歌单", icon = Icons.Rounded.Edit) {
