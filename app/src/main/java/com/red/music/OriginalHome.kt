@@ -141,7 +141,7 @@ fun Discover() {
             }
         dailyLoading = false
     }
-    val listState = rememberLazyListState()
+    val listState = rememberLucentListState()
     PullToRefreshBox(isRefreshing = loading, onRefresh = { retry++ }) {
         BoxWithConstraints {
             val columns = ((maxWidth.value - 32) / 170).toInt().coerceIn(2, 6)

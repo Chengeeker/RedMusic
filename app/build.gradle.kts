@@ -13,8 +13,8 @@ android {
         applicationId = "com.red.music"
         minSdk = 24
         targetSdk = 36
-        versionCode = 20
-        versionName = "2.2.4"
+        versionCode = 21
+        versionName = "2.2.5"
     }
     val signingDirectory = rootProject.file(".local/signing")
     val key = signingDirectory.resolve("key.properties").takeIf { it.isFile }?.let { file ->

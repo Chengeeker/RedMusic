@@ -406,7 +406,7 @@ fun CommentsScreen(id: Long) {
         loading = false
     }
     val active = LocalPageActive.current
-    val state = rememberLazyListState()
+    val state = rememberLucentListState()
     val nearEnd by remember {
         derivedStateOf {
             (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=

@@ -1101,8 +1101,11 @@ fun Collection(route: Route) {
             ActionIcon("歌单操作", Icons.Rounded.MoreHoriz, !busy) { menu = true }
     }
     val active = LocalPageActive.current
-    val state = rememberLazyListState()
-    val nearEnd by remember {
+    val state = when (route.type) {
+        "charts", "recommended", "owned", "saved" -> rememberLucentListState()
+        else -> rememberLazyListState()
+    }
+    val nearEnd by remember(state) {
         derivedStateOf {
             (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
                 state.layoutInfo.totalItemsCount - 4
