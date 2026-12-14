@@ -1,5 +1,7 @@
 package com.red.music
 
+import dev.chengeeker.glass.controlLens
+import dev.chengeeker.glass.currentGlass
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -56,12 +58,18 @@ internal fun MiniPlayerGlassBackground(
     val dark = MaterialTheme.colorScheme.background.luminance() < .5f
     val scene = MaterialTheme.colorScheme.background
     val shape = RoundedCornerShape(24.dp)
-    val tint = (if (dark) Color.Black else if (translucent) Color(0xFFF5F5F5) else Color.White)
-        .copy(alpha = if (!translucent) .75f else if (dark) .4f else .42f)
+    val custom = currentGlass()
+    val clear = translucent || custom != null
+    val tint = (if (dark) Color.Black else if (clear) Color(0xFFF5F5F5) else Color.White)
+        .copy(alpha = if (!clear) .75f else if (dark) .4f else .42f)
     val source = remember(backdrop, scene) {
         backdrop?.let { MiniPlayerBackdropSource(it.layer, { it.origin }, scene) }
     }
 
+    if (custom != null && source != null) {
+        Box(modifier.controlLens(custom, source, tint, shape))
+        return
+    }
     Box(modifier.clip(shape)) {
         if (Build.VERSION.SDK_INT >= 33 && source != null) {
             Box(
