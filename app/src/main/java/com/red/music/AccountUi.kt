@@ -539,7 +539,7 @@ fun DownloadsScreen() {
         topInset = LocalTopSpace.current,
         failed = error.isNotEmpty(),
         enabled = LocalPageActive.current && !loading && remove == null,
-        resetKey = account,
+        resetKey = LocalPageActive.current to account,
     ) {
         LazyColumn(
             contentPadding =

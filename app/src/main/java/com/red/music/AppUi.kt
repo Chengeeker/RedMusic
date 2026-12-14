@@ -1124,7 +1124,7 @@ fun Collection(route: Route) {
         topInset = LocalTopSpace.current,
         failed = error.isNotEmpty(),
         enabled = active && !loading && !busy,
-        resetKey = route to store.session?.id,
+        resetKey = Triple(active, route, store.session?.id),
     ) {
         BoxWithConstraints {
             val columns = ((maxWidth.value - 32) / 170).toInt().coerceIn(2, 6)
