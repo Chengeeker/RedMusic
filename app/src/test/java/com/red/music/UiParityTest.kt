@@ -40,6 +40,51 @@ class UiParityTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test
+    fun historyPullReloadsLocalSongsOnlyOnActivePage() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
+        val activity = controller.get()
+        val app = activity.application as MusicApp
+        app.store.scope.cancel()
+        val store = MusicStore(activity, MusicApi("fixture"), MemorySecrets())
+        app.store = store
+        try {
+            fun setSong(id: Int, title: String) {
+                store.set("history", JSONArray().put(json("id" to id, "name" to title)).toString())
+            }
+            setSong(1, "第一首歌")
+            var active by mutableStateOf(false)
+            val route = Route("history", "最近播放")
+            activity.setContent {
+                MaterialTheme {
+                    CompositionLocalProvider(
+                        LocalMusic provides store,
+                        LocalNavigate provides {},
+                        LocalPageActive provides active,
+                    ) { Collection(route) }
+                }
+            }
+            fun pull() {
+                compose.onNode(hasScrollToIndexAction()).performTouchInput {
+                    swipeDown(startY = height * .25f, endY = height * .8f, durationMillis = 320)
+                }
+                compose.waitForIdle()
+            }
+            compose.onNodeWithText("第一首歌").assertIsDisplayed()
+            compose.runOnIdle { setSong(2, "第二首歌") }
+            pull()
+            compose.onNodeWithText("第一首歌").assertIsDisplayed()
+            compose.runOnIdle { active = true }
+            compose.onNodeWithText("第一首歌").assertIsDisplayed()
+            pull()
+            compose.onNodeWithText("第二首歌").assertIsDisplayed()
+            compose.onNodeWithText("第一首歌").assertDoesNotExist()
+        } finally {
+            store.scope.cancel()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun allPageSurfacesAndSharedControlsUseOriginalTokens() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
         val activity = controller.get()

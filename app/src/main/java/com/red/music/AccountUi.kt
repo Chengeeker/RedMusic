@@ -5,6 +5,8 @@
 
 package com.red.music
 
+import dev.chengeeker.refresh.ReadingRefresh
+
 import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.*
@@ -530,9 +532,14 @@ fun DownloadsScreen() {
         }
         loading = false
     }
-    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+    ReadingRefresh(
         isRefreshing = loading,
-        onRefresh = { retry++ },
+        onRefresh = musicClick { retry++ },
+        modifier = Modifier.fillMaxSize(),
+        topInset = LocalTopSpace.current,
+        failed = error.isNotEmpty(),
+        enabled = LocalPageActive.current && !loading && remove == null,
+        resetKey = account,
     ) {
         LazyColumn(
             contentPadding =

@@ -5,6 +5,8 @@
 
 package com.red.music
 
+import dev.chengeeker.refresh.ReadingRefresh
+
 import android.os.Build
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
@@ -1115,9 +1117,14 @@ fun Collection(route: Route) {
     LaunchedEffect(active, nearEnd, loading, more, nextOffset) {
         if (active && nearEnd && !loading && more && error.isEmpty()) offset = nextOffset
     }
-    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+    ReadingRefresh(
         isRefreshing = loading && offset == 0,
-        onRefresh = { refresh() },
+        onRefresh = musicClick { refresh() },
+        modifier = Modifier.fillMaxSize(),
+        topInset = LocalTopSpace.current,
+        failed = error.isNotEmpty(),
+        enabled = active && !loading && !busy,
+        resetKey = route to store.session?.id,
     ) {
         BoxWithConstraints {
             val columns = ((maxWidth.value - 32) / 170).toInt().coerceIn(2, 6)

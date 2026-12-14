@@ -13,7 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import dev.chengeeker.refresh.ReadingRefresh
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,7 +142,17 @@ fun Discover() {
         dailyLoading = false
     }
     val listState = rememberLucentListState()
-    PullToRefreshBox(isRefreshing = loading, onRefresh = { retry++ }) {
+    val refreshing = loading || personalLoading || dailyLoading
+    val active = LocalPageActive.current
+    ReadingRefresh(
+        isRefreshing = refreshing,
+        onRefresh = musicClick { retry++ },
+        modifier = Modifier.fillMaxSize(),
+        topInset = LocalTopSpace.current,
+        failed = error.isNotEmpty() || personalError.isNotEmpty() || dailyError.isNotEmpty(),
+        enabled = active && !refreshing,
+        resetKey = active to store.session?.id,
+    ) {
         BoxWithConstraints {
             val columns = ((maxWidth.value - 32) / 170).toInt().coerceIn(2, 6)
             val coverSize = (maxWidth - 32.dp - 12.dp * (columns - 1)) / columns
@@ -402,7 +412,15 @@ fun Library() {
         }
         loading = false
     }
-    PullToRefreshBox(loading, { retry++ }) {
+    ReadingRefresh(
+        isRefreshing = loading,
+        onRefresh = musicClick { retry++ },
+        modifier = Modifier.fillMaxSize(),
+        topInset = LocalTopSpace.current,
+        failed = error.isNotEmpty(),
+        enabled = active && store.session != null && !loading && !creating,
+        resetKey = Triple(active, store.session?.id, saved),
+    ) {
         LazyColumn(
             contentPadding =
                 PaddingValues(top = LocalTopSpace.current, bottom = LocalBottomSpace.current)
