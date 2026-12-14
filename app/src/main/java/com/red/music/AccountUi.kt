@@ -417,6 +417,7 @@ fun CommentsScreen(id: Long) {
         if (active && nearEnd && !loading && page.more && error.isEmpty()) offset = page.next
     }
     LazyColumn(
+        modifier = Modifier.smoothFeedTail(state),
         state = state,
         contentPadding =
             PaddingValues(top = LocalTopSpace.current, bottom = LocalBottomSpace.current),

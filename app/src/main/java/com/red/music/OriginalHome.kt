@@ -147,6 +147,7 @@ fun Discover() {
             val columns = ((maxWidth.value - 32) / 170).toInt().coerceIn(2, 6)
             val coverSize = (maxWidth - 32.dp - 12.dp * (columns - 1)) / columns
             LazyColumn(
+                modifier = Modifier.smoothFeedTail(listState),
                 state = listState,
                 contentPadding =
                     PaddingValues(top = LocalTopSpace.current, bottom = LocalBottomSpace.current),

@@ -1101,10 +1101,11 @@ fun Collection(route: Route) {
             ActionIcon("歌单操作", Icons.Rounded.MoreHoriz, !busy) { menu = true }
     }
     val active = LocalPageActive.current
-    val state = when (route.type) {
-        "charts", "recommended", "owned", "saved" -> rememberLucentListState()
-        else -> rememberLazyListState()
+    val playlistGrid = when (route.type) {
+        "charts", "recommended", "owned", "saved" -> true
+        else -> false
     }
+    val state = if (playlistGrid) rememberLucentListState() else rememberLazyListState()
     val nearEnd by remember(state) {
         derivedStateOf {
             (state.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >=
@@ -1122,6 +1123,7 @@ fun Collection(route: Route) {
             val columns = ((maxWidth.value - 32) / 170).toInt().coerceIn(2, 6)
             val size = (maxWidth - 32.dp - 12.dp * (columns - 1)) / columns
             LazyColumn(
+                modifier = if (playlistGrid) Modifier.smoothFeedTail(state) else Modifier,
                 state = state,
                 contentPadding =
                     PaddingValues(top = LocalTopSpace.current, bottom = LocalBottomSpace.current),
@@ -1284,7 +1286,7 @@ fun Collection(route: Route) {
                             onChanged = { refresh() },
                         )
                     }
-                else if (route.type in listOf("charts", "recommended", "owned", "saved"))
+                else if (playlistGrid)
                     itemsIndexed(entries.chunked(columns)) { index, row ->
                         if (index == 0) Spacer(Modifier.height(16.dp))
                         PlaylistGridRow(
@@ -1312,9 +1314,7 @@ fun Collection(route: Route) {
                         ErrorOrEmpty(
                             error,
                             if (songsType) "这里还没有歌曲"
-                            else if (
-                                route.type in listOf("charts", "recommended", "owned", "saved")
-                            )
+                            else if (playlistGrid)
                                 "暂时没有歌单"
                             else "这里还没有专辑",
                         ) {
