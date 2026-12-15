@@ -503,7 +503,6 @@ fun PlayerScreen(player: PlaybackService, onClose: () -> Unit) {
     var queue by remember { mutableStateOf(false) }
     var quality by remember { mutableStateOf(false) }
     var speed by remember { mutableStateOf(false) }
-    BackHandler { if (lyricsOpen) lyricsOpen = false else onClose() }
     val scheme = artworkColors(song?.cover.orEmpty())
     val pureBlack = scheme.surface == androidx.compose.ui.graphics.Color.Black
     val top =
@@ -522,7 +521,9 @@ fun PlayerScreen(player: PlaybackService, onClose: () -> Unit) {
                         )
                     )
             ) {
-                Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    val dual = useLandscapePlayer(maxWidth, maxHeight)
+                    BackHandler { if (!dual && lyricsOpen) lyricsOpen = false else onClose() }
                     if (song == null) {
                         Box(
                             Modifier.fillMaxSize(),
@@ -530,61 +531,51 @@ fun PlayerScreen(player: PlaybackService, onClose: () -> Unit) {
                         ) {
                             EmptyPanel("选择一首歌曲开始聆听")
                         }
-                        return@Column
+                        return@BoxWithConstraints
                     }
                     val reveal = LocalPlayerReveal.current
                     val detailsAlpha =
                         if (LocalPlayerOpen.current) ((reveal - .55f) / .45f).coerceIn(0f, 1f)
                         else ((reveal - .67f) / .33f).coerceIn(0f, 1f)
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .padding(start = 24.dp, top = 28.dp, end = 24.dp, bottom = 12.dp)
-                    ) {
-                        PlayerTitle(song, true)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            song.artist,
-                            modifier = Modifier.graphicsLayer { alpha = detailsAlpha },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    BoxWithConstraints(Modifier.weight(1f).padding(horizontal = 24.dp)) {
-                        val controlHeight = maxHeight * .55f
-                        val controls: @Composable () -> Unit = {
-                            Box(Modifier.graphicsLayer { alpha = detailsAlpha }) {
-                                PlayerControls(
-                                    player,
-                                    lyricsOpen,
-                                    { queue = true },
-                                    { lyricsOpen = !lyricsOpen },
-                                    { actions = true },
-                                )
-                            }
+                    val title: @Composable (Boolean) -> Unit = { compact ->
+                        Column(Modifier.fillMaxWidth()) {
+                            PlayerTitle(song, expanded = !compact)
+                            Spacer(Modifier.height(4.dp))
+                            Text(song.artist, modifier = Modifier.graphicsLayer { alpha = detailsAlpha },
+                                style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (maxWidth + 48.dp >= 600.dp)
-                            Row(
-                                Modifier.fillMaxSize(),
-                                horizontalArrangement = Arrangement.spacedBy(32.dp),
-                            ) {
-                                Box(Modifier.weight(.44f).fillMaxHeight()) {
-                                    PlayerArtwork(player, lyricsOpen, { lyricsOpen = it })
-                                }
-                                Column(
-                                    Modifier.weight(.56f).fillMaxHeight(),
-                                    verticalArrangement = Arrangement.Bottom,
-                                ) {
-                                    Column(
-                                        Modifier.verticalScroll(rememberScrollState())
-                                            .padding(bottom = 12.dp)
-                                    ) {
-                                        controls()
-                                    }
-                                }
+                    }
+                    val controls: @Composable () -> Unit = {
+                        Box(Modifier.graphicsLayer { alpha = detailsAlpha }) {
+                            PlayerControls(
+                                player,
+                                lyricsOpen,
+                                { queue = true },
+                                if (dual) null else ({ lyricsOpen = !lyricsOpen }),
+                                { actions = true },
+                            )
+                        }
+                    }
+                    if (dual) LandscapePlayer(
+                        artwork = { size ->
+                            Cover(song.cover, size, heroKey = song.id, radius = minOf(28.dp, size / 4))
+                        },
+                        title = title,
+                        transport = controls,
+                        lyrics = {
+                            Box(Modifier.fillMaxSize().graphicsLayer { alpha = detailsAlpha }) {
+                                FullLyrics(player, song)
                             }
-                        else
+                        },
+                    )
+                    else Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxWidth()
+                            .padding(start = 24.dp, top = 28.dp, end = 24.dp, bottom = 12.dp)) {
+                            title(false)
+                        }
+                        BoxWithConstraints(Modifier.weight(1f).padding(horizontal = 24.dp)) {
+                            val controlHeight = maxHeight * .55f
                             Column(Modifier.fillMaxSize()) {
                                 Box(Modifier.weight(1f)) {
                                     PlayerArtwork(player, lyricsOpen, { lyricsOpen = it })
@@ -598,6 +589,7 @@ fun PlayerScreen(player: PlaybackService, onClose: () -> Unit) {
                                     controls()
                                 }
                             }
+                        }
                     }
                 }
                 if (actions && song != null)
@@ -773,7 +765,7 @@ fun PlayerControls(
     player: PlaybackService,
     lyricsOpen: Boolean,
     onQueue: () -> Unit,
-    onLyrics: () -> Unit,
+    onLyrics: (() -> Unit)?,
     onActions: () -> Unit,
 ) {
     val store = LocalMusic.current
@@ -850,7 +842,7 @@ fun PlayerControls(
             Modifier.fillMaxWidth().padding(top = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            if (onLyrics != null) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 ActionIcon(
                     if (lyricsOpen) "显示封面" else "同步歌词",
                     if (lyricsOpen) Icons.Rounded.Lyrics else Icons.Outlined.Lyrics,
