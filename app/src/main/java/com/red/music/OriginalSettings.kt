@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsHome() {
+    val appInfo = dev.chengeeker.appinfo.rememberAppInfo()
     val store = LocalMusic.current
     val navigate = LocalNavigate.current
     var logout by remember { mutableStateOf(false) }
@@ -108,27 +109,15 @@ fun SettingsHome() {
             }
         }
         Spacer(Modifier.height(24.dp))
-        SectionHeading("关于")
+        SectionHeading("关于与支持")
         SectionCard {
-            OriginalListItem(
-                headlineContent = {
-                    Text("RedMusic", style = MaterialTheme.typography.titleMedium)
-                },
-                supportingContent = { Text("${BuildConfig.VERSION_NAME} · 音乐与日常") },
-                leadingContent = { Icon(Icons.Rounded.MusicNote, null) },
-                colors =
-                    ListItemDefaults.colors(
-                        containerColor = androidx.compose.ui.graphics.Color.Transparent
-                    ),
-            )
+            PreferenceRow("检查更新", icon = Icons.Outlined.SystemUpdate) { appInfo.check() }
             SectionDivider()
-            PreferenceRow(
-                "开源许可",
-                "MyGo CloudMusic · AGPL-3.0 / Review · MIT",
-                Icons.Outlined.Description,
-            ) {
-                navigate(Route("licenses", "开源许可"))
-            }
+            PreferenceRow("关于应用", "版本 ${BuildConfig.VERSION_NAME}", Icons.Outlined.Info) { appInfo.about() }
+            SectionDivider()
+            PreferenceRow("开放源代码许可", icon = Icons.Outlined.Description) { appInfo.licenses() }
+            SectionDivider()
+            PreferenceRow("隐私政策", icon = Icons.Outlined.PrivacyTip) { appInfo.privacy() }
         }
         Text(
             "音乐版权归各权利人所有。可播放音源与音质由 云音乐账号、会员和地区权限决定。",
