@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsHome() {
-    val appInfo = dev.chengeeker.appinfo.rememberAppInfo()
+    val appInfo = dev.chengeeker.appinfo.rememberAppInfo(musicClick {})
     val store = LocalMusic.current
     val navigate = LocalNavigate.current
     var logout by remember { mutableStateOf(false) }
